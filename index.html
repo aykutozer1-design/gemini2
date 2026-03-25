@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pis 7'li - Kral & Prenses Otomasyonu</title>
+    <style>
+        :root { --primary: #1a73e8; --danger: #d93025; --success: #28a745; --royal: #f4b400; --princess: #a142f4; }
+        body { font-family: 'Segoe UI', sans-serif; background: #f4f7f6; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { max-width: 1000px; width: 100%; background: white; padding: 25px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+        h1 { text-align: center; color: var(--primary); margin-bottom: 30px; }
+        .setup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 20px; }
+        .party-box { background: #f8f9fa; padding: 15px; border-radius: 10px; border: 1px solid #eee; }
+        .party-box h3 { margin-top: 0; font-size: 1.1rem; color: #555; border-bottom: 2px solid var(--primary); display: inline-block; }
+        select { width: 100%; padding: 8px; margin: 8px 0; border-radius: 5px; border: 1px solid #ccc; font-size: 14px; }
+        .btn-group { display: grid; grid-template-columns: 3fr 1fr; gap: 10px; margin-bottom: 20px; }
+        button { padding: 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; transition: 0.3s; }
+        .save-btn { background: var(--success); color: white; }
+        .undo-btn { background: #6c757d; color: white; }
+        button:hover { opacity: 0.8; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { padding: 12px; border-bottom: 1px solid #eee; text-align: center; }
+        th { background: #f8f9fa; color: #666; }
+        .status-badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
+        .badge-kral { background: var(--royal); color: white; }
+        .badge-prenses { background: var(--princess); color: white; }
+        .badge-duble { background: #000; color: #ff00ea; box-shadow: 0 0 5px #ff00ea; }
+        .stats-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-top: 20px; }
+        .stat-item { background: #fff; padding: 15px; border-radius: 10px; border-left: 5px solid var(--primary); box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>👑 Pis 7'li Puan Sistemi</h1>
+
+    <div class="setup-grid" id="entryForm">
+        </div>
+
+    <div class="btn-group">
+        <button class="save-btn" onclick="processGame()">Oyun Sonucunu İşle</button>
+        <button class="undo-btn" onclick="undoLastAction()">Geri Al</button>
+    </div>
+
+    <div class="stats-summary">
+        <div class="stat-item"><b>Son Kral(lar):</b> <br><span id="lastKral">-</span></div>
+        <div class="stat-item"><b>Son Prenses(ler):</b> <br><span id="lastPrenses">-</span></div>
+        <div class="stat-item"><b>En Uzun Süredir Temiz:</b> <br><span id="longestClean">-</span></div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Oyuncu</th>
+                <th>Puan</th>
+                <th>Kral (Toplam)</th>
+                <th>Prenses (Toplam)</th>
+                <th>Aktif Durum</th>
+            </tr>
+        </thead>
+        <tbody id="leaderboard"></tbody>
+    </table>
+    
+    <button onclick="resetAll()" style="background:none; color:grey; border:none; margin-top:50px; cursor:pointer; font-size:10px;">Verileri Sıfırla</button>
+</div>
+
+<script>
+    const playerNames = ["Aykut", "Cihan", "Eser", "Mehmet", "Güngör", "Ömer"];
+    let db = JSON.parse(localStorage.getItem('pis7_v2')) || {
+        players: playerNames.map(n => ({
+            name: n, score: 0, totalKral: 0, totalPrenses: 0,
+            status: "NORMAL", // NORMAL, PRENSES, DUBLE
+            cleanStreak: 0
+        })),
+        history: [],
+        lastKral: "-",
+        lastPrenses: "-"
+    };
+
+    function initForm() {
+        const container = document.getElementById('entryForm');
+        for(let p=1; p<=3; p++) {
+            let html = `<div class="party-box"><h3>${p}. Parti</h3>`;
+            for(let r=1; r<=4; r++) {
+                html += `<select id="p${p}_r${r}"><option value="">${r}. Seçiniz</option>`;
+                playerNames.forEach(name => html += `<option value="${name}">${name}</option>`);
+                html += `</select>`;
+            }
+            html += `</div>`;
+            container.innerHTML += html;
+        }
+    }
+
+    function processGame() {
+        // Kayıt öncesi eski halini geçmişe at (Undo için)
+        db.history.push(JSON.parse(JSON.stringify({players: db.players, lastKral: db.lastKral, lastPrenses: db.lastPrenses})));
+        if(db.history.length > 10) db.history.shift();
+
+        let gamePlayers = new Set();
+        let results = {1:[], 2:[], 3:[]}; // partiler
+
+        for(let p=1; p<=3; p++) {
+            for(let r=1; r<=4; r++) {
+                let val = document.getElementById(`p${p}_r${r}`).value;
+                if(!val) return alert("Hata: Tüm alanları doldurmalısın!");
+                results[p].push(val);
+                gamePlayers.add(val);
+            }
+        }
+
+        let gamePerformances = {};
+        playerNames.forEach(n => gamePerformances[n] = { top2: 0, bottom2: 0, pts: 0 });
+
+        // Puan ve Performans Hesabı
+        for(let p=1; p<=3; p++) {
+            let r = results[p];
+            gamePerformances[r[0]].pts += 2; gamePerformances[r[0]].top2++;
+            gamePerformances[r[1]].pts += 1; gamePerformances[r[1]].top2++;
+            gamePerformances[r[2]].pts -= 1; gamePerformances[r[2]].bottom2++;
+            gamePerformances[r[3]].pts -= 2; gamePerformances[r[3]].bottom2++;
+        }
+
+        let roundKrals = [];
+        let roundPrensesler = [];
+
+        db.players.forEach(p => {
+            if(gamePlayers.has(p.name)) {
+                let perf = gamePerformances[p.name];
+                p.score += perf.pts;
+                p.cleanStreak++;
+
+                // KRAL KONTROL (Sadece bu oyunluk, 3 partide de 1. olursa)
+                // Kural: 3 partide de 1. olan KRAL olur.
+                if(results[1][0] === p.name && results[2][0] === p.name && results[3][0] === p.name) {
+                    p.totalKral++;
+                    roundKrals.push(p.name);
+                }
+
+                // PRENSESLİK KONTROLÜ
+                let becamePrincessThisGame = (perf.bottom2 === 3);
+                
+                if(becamePrincessThisGame) {
+                    p.totalPrenses++;
+                    p.cleanStreak = 0;
+                    if(p.status === "PRENSES" || p.status === "DUBLE") {
+                        p.status = "DUBLE";
+                    } else {
+                        p.status = "PRENSES";
+                    }
+                    roundPrensesler.push(p.name);
+                } else {
+                    // KURTULMA ŞARTI: Masada BAŞKA birisi prenses olursa kurtulur
+                    let othersBecamePrincess = Array.from(gamePlayers).some(name => 
+                        name !== p.name && gamePerformances[name].bottom2 === 3
+                    );
+
+                    if(othersBecamePrincess && (p.status === "PRENSES" || p.status === "DUBLE")) {
+                        p.status = "NORMAL";
+                        p.cleanStreak = 0; // Kurtulunca sıfırlanır
+                    }
+                }
+            } else {
+                // Masada değilse süresi artmaya devam eder
+                p.cleanStreak++;
+            }
+        });
+
+        db.lastKral = roundKrals.length > 0 ? roundKrals.join(", ") : "-";
+        db.lastPrenses = roundPrensesler.length > 0 ? roundPrensesler.join(", ") : "-";
+
+        saveAndRefresh();
+    }
+
+    function undoLastAction() {
+        if(db.history.length === 0) return alert("Geri alınacak işlem yok!");
+        let previous = db.history.pop();
+        db.players = previous.players;
+        db.lastKral = previous.lastKral;
+        db.lastPrenses = previous.lastPrenses;
+        saveAndRefresh();
+    }
+
+    function saveAndRefresh() {
+        localStorage.setItem('pis7_v2', JSON.stringify(db));
+        renderTable();
+    }
+
+    function renderTable() {
+        const tbody = document.getElementById('leaderboard');
+        tbody.innerHTML = "";
+
+        // Puan tablosu (Puana göre sıralı)
+        let sorted = [...db.players].sort((a,b) => b.score - a.score);
+        sorted.forEach(p => {
+            let statusHTML = "";
+            if(p.status === "DUBLE") statusHTML = `<span class="status-badge badge-duble">DUBLE PRENSES</span>`;
+            else if(p.status === "PRENSES") statusHTML = `<span class="status-badge badge-prenses">PRENSES</span>`;
+            else statusHTML = `<span style="color:#ccc">Sivil</span>`;
+
+            tbody.innerHTML += `<tr>
+                <td>${p.name}</td>
+                <td><b>${p.score}</b></td>
+                <td>${p.totalKral}</td>
+                <td>${p.totalPrenses}</td>
+                <td>${statusHTML}</td>
+            </tr>`;
+        });
+
+        // Üst İstatistikler
+        document.getElementById('lastKral').innerText = db.lastKral;
+        document.getElementById('lastPrenses').innerText = db.lastPrenses;
+        
+        let longest = [...db.players].sort((a,b) => b.cleanStreak - a.cleanStreak)[0];
+        document.getElementById('longestClean').innerText = `${longest.name} (${longest.cleanStreak} el)`;
+    }
+
+    function resetAll() {
+        if(confirm("Tüm istatistikler ve puanlar sıfırlanacak. Emin misin?")) {
+            localStorage.removeItem('pis7_v2');
+            location.reload();
+        }
+    }
+
+    initForm();
+    renderTable();
+</script>
+
+</body>
+</html>
